@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Advent of Code 2026 helper. Run ./aoc without arguments for usage.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CXX="${CXX:-g++}"
+STD="-std=c++23"
+WARN="-Wall -Wextra -Wshadow -Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable"
+
+usage() {
+    cat <<USAGE
+usage: ./aoc <command> <day> <part> [input]
+
+  new   <day>                   create days/DD from the template (main.cpp, input.txt, example.txt)
+  run   <day> <part> [input]    build optimized (-O2) and run; input defaults to input.txt
+  ex    <day> <part> [input]    like run, but input defaults to example.txt
+  debug <day> <part> [input]    build with -O0 -g + AddressSanitizer/UBSan and run
+  gdb   <day> <part> [input]    build debug binary (no sanitizers) and start gdb
+  time  <day> <part> [input]    like run, but prints wall-clock time
+  clean [day]                   remove build artifacts (one day or all)
+
+  <part>  is 1 or 2 (required).
+  [input] is a file name inside days/DD (e.g. example2.txt) or any path.
+  Override the compiler with CXX=clang++ ./aoc run 1
+USAGE
+    exit 1
+}
+
+[[ $# -ge 1 ]] || usage
+cmd="$1"; shift
+
+if [[ "$cmd" == "clean" ]]; then
+    if [[ $# -ge 1 ]]; then rm -rf "$ROOT/days/$(printf %02d "$((10#$1))")/build"
+    else rm -rf "$ROOT"/days/*/build; fi
+    exit 0
+fi
+
+[[ $# -ge 1 ]] || usage
+day="$(printf %02d "$((10#$1))")"; shift
+dir="$ROOT/days/$day"
+
+# required part number (1 or 2) for every command except new, then optional input file
+if [[ "$cmd" != "new" ]]; then
+    if [[ $# -lt 1 || ! "$1" =~ ^[12]$ ]]; then
+        echo "error: part must be 1 or 2, e.g. ./aoc $cmd $((10#$day)) 1" >&2; exit 1
+    fi
+    part="$1"; shift
+fi
+arg_input="${1:-}"
+
+resolve_input() {
+    local f="${1:-input.txt}"
+    if [[ -f "$dir/$f" ]]; then echo "$dir/$f"
+    elif [[ -f "$f" ]]; then realpath "$f"
+    else echo "input file not found: $f" >&2; exit 1; fi
+}
+
+# build <variant> <flags...> ; rebuilds only when the day's .cpp/.hpp files or this script changed
+build() {
+    local variant="$1"; shift
+    local bin="$dir/build/$variant"
+    mkdir -p "$dir/build"
+    local needs=0
+    [[ -x "$bin" ]] || needs=1
+    for src in "$dir"/*.cpp "$dir"/*.hpp "$ROOT/aoc"; do
+        [[ -e "$src" && "$src" -nt "$bin" ]] && needs=1
+    done
+    if (( needs )); then
+        echo "[build $variant] $CXX $STD $*" >&2
+        if ! $CXX $STD $WARN "$@" "$dir"/*.cpp -o "$bin"; then
+            rm -f "$bin"   # never leave a stale binary behind
+            echo "[build $variant] FAILED - not running" >&2
+            return 1
+        fi
+    fi
+    echo "$bin"
+}
+
+case "$cmd" in
+    new)
+        if [[ -e "$dir" ]]; then echo "days/$day already exists" >&2; exit 1; fi
+        mkdir -p "$dir"
+        sed "s/DAYNUM/$((10#$day))/" "$ROOT/template/main.cpp" > "$dir/main.cpp"
+        touch "$dir/input.txt" "$dir/example.txt"
+        echo "created days/$day/{main.cpp,input.txt,example.txt}"
+        ;;
+    run)
+        input="$(resolve_input "$arg_input")"
+        bin="$(build release -O2)"
+        (cd "$dir" && "$bin" "$input" "$part")
+        ;;
+    ex)
+        input="$(resolve_input "${arg_input:-example.txt}")"
+        bin="$(build release -O2)"
+        (cd "$dir" && "$bin" "$input" "$part")
+        ;;
+    time)
+        input="$(resolve_input "$arg_input")"
+        bin="$(build release -O2)"
+        (cd "$dir" && time "$bin" "$input" "$part")
+        ;;
+    debug)
+        input="$(resolve_input "$arg_input")"
+        bin="$(build sanitize -O0 -g -fsanitize=address,undefined -D_GLIBCXX_DEBUG)"
+        (cd "$dir" && "$bin" "$input" "$part")
+        ;;
+    gdb)
+        input="$(resolve_input "$arg_input")"
+        bin="$(build debug -O0 -g)"
+        (cd "$dir" && gdb --args "$bin" "$input" "$part")
+        ;;
+    *) usage ;;
+esac
