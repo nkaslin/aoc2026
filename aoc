@@ -77,13 +77,6 @@ build() {
 }
 
 case "$cmd" in
-    new)
-        if [[ -e "$dir" ]]; then echo "days/$day already exists" >&2; exit 1; fi
-        mkdir -p "$dir"
-        sed "s/DAYNUM/$((10#$day))/" "$ROOT/template/main.cpp" > "$dir/main.cpp"
-        touch "$dir/input.txt" "$dir/example.txt"
-        echo "created days/$day/{main.cpp,input.txt,example.txt}"
-        ;;
     run)
         input="$(resolve_input "$arg_input")"
         bin="$(build release -O2)"
