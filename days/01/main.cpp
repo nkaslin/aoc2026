@@ -1,4 +1,3 @@
-// Advent of Code 2026 - Day 1
 #include <bits/stdc++.h>
 using namespace std;
 using pii = pair<int, int>;
